@@ -1,0 +1,10 @@
+# 示例 3：带把手的杯子（抽壳杯身 + 弧形管把手）
+# 要点：shell(壁厚, open_top=true) 把实心圆柱抽成开口杯身；
+#       arc_tube 沿椭圆弧扫掠出把手，add 时与杯身略微重叠，保证并集干净；
+#       _ 前缀的中间件不进场景导出，只有最终 mug 是成品件。
+# 注：本优化版 64 段默认下此配方会报 1 个 micro-sliver 面警告（仍 WT=ok、strict 通过）；
+#     这是高分段圆柱与弧管近切相交的固有产物，上游 32 段默认下无此警告，详见 CHANGES_CN.md。
+_body = cyl(0.5, 1.0, z0=0) | shell(0.08, open_top=true)
+_handle = arc_tube(center=(0.48, 0, 0.5), rx=0.26, rz=0.28, start=-85, end=85, r=0.065)
+mug = _body | add(_handle)
+  | mat("terracotta", color=(0.72, 0.36, 0.24), metallic=0.0, roughness=0.72)
