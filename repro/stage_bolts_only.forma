@@ -1,0 +1,4 @@
+n = 6
+r = 12
+flange = cyl(18, 3)
+  | cut(cyl(1.8, 5), at=[(r * cos(2 * pi * i / n), r * sin(2 * pi * i / n), 0) for i in range(n)])
