@@ -1891,6 +1891,24 @@ fn count_bad_or_unoriented_edges(mesh: &PolyMesh) -> usize {
     bad
 }
 
+/// Acceptance metric for boolean results (v3, forma-cn): `(bad_edges,
+/// self_intersects)`. A result counts as clean only when both are clear. The
+/// edge metric alone misses a failure class that appears at high segment
+/// counts: the two sides of a cut emit rim polylines that disagree by ~1e-4
+/// and cross each other, so the topology stays perfect while the surface
+/// geometrically self-intersects (the strict scene checker rejects it). The
+/// probe is budget-capped and skipped for very large meshes; `Unverified`
+/// counts as clear — the scene layer re-checks with a larger budget and
+/// remains the final arbiter.
+fn assess_boolean_result(m: &PolyMesh) -> (usize, bool) {
+    let bad = count_bad_or_unoriented_edges(m);
+    if bad > 0 || m.faces.is_empty() || m.faces.len() > 40_000 {
+        return (bad, false);
+    }
+    let si = check_self_intersections(m, 4_000_000) == OverlapCheck::Overlap;
+    (bad, si)
+}
+
 /// Execute a scale-invariant, tolerance-guided BVH-localized CSG boolean operation
 /// between two closed solids, with post-assembly manifold repair and perturbation retries.
 /// Largest combined-extent / thinnest-operand-dimension ratio handled by normalizing to the
@@ -1906,7 +1924,7 @@ pub fn boolean_op(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let res = boolean_op_unchecked(a, b, op, b_name, op_id)?;
+    let res = boolean_op_impl(a, b, op, b_name, op_id, 0)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
     }
@@ -2026,12 +2044,53 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
     None
 }
 
-fn boolean_op_unchecked(
+/// Uniform 1-to-4 midpoint subdivision of every face (polygon faces are
+/// fan-triangulated first). Edge midpoints are shared between neighbouring
+/// faces via an edge map, so a watertight input stays watertight, and every
+/// new vertex lies exactly on a parent triangle: the surface geometry is
+/// preserved bit-for-bit, only the tessellation changes. Used as a boolean
+/// retry when the cut combinatorics of the original tessellation defeat the
+/// repair passes (see `boolean_op_impl`).
+fn subdivide_mesh_uniform(m: &PolyMesh) -> PolyMesh {
+    let mut out = PolyMesh::new();
+    out.verts.clone_from(&m.verts);
+    out.materials.clone_from(&m.materials);
+    out.faces.reserve(m.faces.len() * 4);
+    let mut mid_map: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
+    let mut midpoint = |out: &mut PolyMesh, u: usize, v: usize| -> usize {
+        let k = if u < v { (u, v) } else { (v, u) };
+        if let Some(&w) = mid_map.get(&k) {
+            return w;
+        }
+        let w = out.verts.len();
+        out.verts.push((out.verts[u] + out.verts[v]) * 0.5);
+        mid_map.insert(k, w);
+        w
+    };
+    for fi in 0..m.faces.len() {
+        let f = &m.faces[fi];
+        for [a, b, c] in m.triangulate_face(fi) {
+            let ab = midpoint(&mut out, a, b);
+            let bc = midpoint(&mut out, b, c);
+            let ca = midpoint(&mut out, c, a);
+            for tri in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
+                let mut nf = f.clone();
+                nf.verts = SmallVec::from_slice(&tri);
+                nf.uvs.clear();
+                out.faces.push(nf);
+            }
+        }
+    }
+    out
+}
+
+fn boolean_op_impl(
     a: &PolyMesh,
     b: &PolyMesh,
     op: BoolOp,
     b_name: Option<&str>,
     op_id: u32,
+    depth: u32,
 ) -> Result<PolyMesh, String> {
     let bb_a = a.aabb();
     let bb_b = b.aabb();
@@ -2123,8 +2182,8 @@ fn boolean_op_unchecked(
 
     let tag_str = b_name.map(|n| format!("bool:{n}"));
     let (res, _) = run_bvh_csg(a_ref, b_ref, op, tag_str.as_deref(), op_id);
-    let bad0 = count_bad_or_unoriented_edges(&res);
-    if bad0 == 0 && !res.faces.is_empty() {
+    let (bad0, si0) = assess_boolean_result(&res);
+    if bad0 == 0 && !si0 && !res.faces.is_empty() {
         return Ok(unnormalize(res));
     }
     // A clean empty result is a real answer for cut/intersect (the tool swallows the part, or the
@@ -2134,7 +2193,8 @@ fn boolean_op_unchecked(
         return Ok(res);
     }
 
-    // Deterministic perturbation retry on grazing curved seams (only reached when exact pass has bad/unoriented edges)
+    // Deterministic perturbation retry on grazing curved seams (reached when the
+    // exact pass has bad/unoriented edges OR a self-intersecting surface)
     let perturbations = [
         (Vec3::new(1.37e-5, -2.11e-5, 1.73e-5), 1.0 + 1.9e-5, (0.0, 0.0, 0.0)),
         (Vec3::new(-2.91e-5, 1.63e-5, -1.49e-5), 1.0 - 2.3e-5, (0.0, 0.0, 0.0)),
@@ -2143,6 +2203,7 @@ fn boolean_op_unchecked(
     ];
     let mut best = res;
     let mut best_bad = bad0;
+    let mut best_si = si0;
 
     for (shift, sc, (rx, ry, rz)) in perturbations {
         let mut bp = b_ref.clone();
@@ -2155,8 +2216,8 @@ fn boolean_op_unchecked(
             *v = c + rel + shift;
         }
         let (cand, _) = run_bvh_csg(a_ref, &bp, op, tag_str.as_deref(), op_id);
-        let bad = count_bad_or_unoriented_edges(&cand);
-        if bad == 0 && !cand.faces.is_empty() {
+        let (bad, si) = assess_boolean_result(&cand);
+        if bad == 0 && !si && !cand.faces.is_empty() {
             // The tool was nudged by up to ~1e-4 of its size. A cut/intersect result no thicker
             // than that nudge is the nudge itself (coincident or merely touching operands), not
             // geometry: the true result is empty.
@@ -2171,9 +2232,84 @@ fn boolean_op_unchecked(
             }
             return Ok(unnormalize(cand));
         }
-        if bad < best_bad {
+        if bad < best_bad || (bad == best_bad && best_si && !si) {
             best_bad = bad;
+            best_si = si;
             best = cand;
+        }
+    }
+
+    // Tessellation retry (v3, forma-cn): if the exact pass and every perturbation
+    // still leave bad edges, re-run the whole boolean on a uniformly subdivided
+    // workpiece (the tool keeps its own tessellation). Root cause this addresses:
+    // each triangle collects its cut planes independently, so two triangles
+    // sharing a long skinny edge (the kind coplanar retriangulation leaves
+    // across a cylinder cap) can disagree about the cut set along that edge;
+    // where a cutter's rim arc runs close and nearly parallel to such an edge,
+    // the strip between them ends up covered by overlapping sliver triangles
+    // whose shared edges carry 3 faces — a configuration the
+    // T-junction/seam/flap repairs cannot stitch (no vertex lies on the
+    // opposing diagonal within tolerance, and the slivers are not duplicates
+    // or folded flaps). Subdivision preserves the surface exactly but halves
+    // every workpiece edge, shrinking the disagreement window; the recursive
+    // call then runs the full exact+perturbation ladder on the finer mesh.
+    // Measured triggers (96-seg adaptive defaults): blank r=18 + bore r=5 +
+    // sequential bolt-hole cuts r=1.8 left 24-34 bad edges through all four
+    // perturbations; with one subdivision round the ladder closes it (NM=0).
+    // The same retry also fires when the result is edge-clean but
+    // self-intersecting (gear wheel + sequential r=2.5 holes at 96 segs:
+    // the cap and wall triangulations emit rim polylines ~1e-4 apart that
+    // cross, which the edge metric cannot see).
+    // Two gates keep the retry a near-miss repair rather than a general
+    // fallback. Size: on very large workpieces a failed boolean is usually
+    // genuinely broken geometry, and subdividing 4x/16x just multiplies the
+    // cost of the whole ladder. Near-miss ratio: the measured legit cases
+    // sit at <= ~2% bad edges (21 bad on a 4861-face result; pure-SI results
+    // have bad == 0), while genuinely broken results (coincident rotated
+    // copies of an extreme-extent revolve in the fuzz suite) sit at >= 17%
+    // and only get worse per round (65 -> 2300 bad). A second round runs
+    // only when the first strictly improved the (bad, si) pair.
+    let near_miss = best_bad * 10 <= best.faces.len();
+    if (best_bad > 0 || best_si) && depth == 0 && a.faces.len() <= 12_000 && near_miss {
+        let mut best_model: Option<PolyMesh> = None;
+        let mut best_model_bad = best_bad;
+        let mut best_model_si = best_si;
+        let mut cur_bad = best_bad;
+        let mut cur_si = best_si;
+        let mut a_sub = a.clone();
+        for _ in 0..2 {
+            if a_sub.faces.len() > 60_000 {
+                break;
+            }
+            a_sub = subdivide_mesh_uniform(&a_sub);
+            let res = boolean_op_impl(&a_sub, b, op, b_name, op_id, depth + 1)?;
+            if res.faces.is_empty() {
+                // Same trust as the exact pass's clean empty result;
+                // `silent_noop_reason` in `boolean_op` vetoes it if the
+                // operand geometry contradicts an empty answer.
+                if !matches!(op, BoolOp::Union) {
+                    return Ok(res);
+                }
+                break;
+            }
+            let (bad, si) = assess_boolean_result(&res);
+            if bad == 0 && !si {
+                return Ok(res);
+            }
+            if bad < best_model_bad || (bad == best_model_bad && best_model_si && !si) {
+                best_model_bad = bad;
+                best_model_si = si;
+                best_model = Some(res);
+            }
+            if bad < cur_bad || (bad == cur_bad && cur_si && !si) {
+                cur_bad = bad;
+                cur_si = si;
+            } else {
+                break;
+            }
+        }
+        if let Some(m) = best_model {
+            return Ok(m);
         }
     }
 
