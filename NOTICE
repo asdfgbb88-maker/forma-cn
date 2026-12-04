@@ -1,0 +1,18 @@
+NOTICE
+======
+
+本项目（forma-cn）是基于以下上游开源项目的二次开发版本：
+
+  Forma — A pure-Rust headless 3D modeling engine built for AI agents
+  作者 / 版权方： wrong-nebula
+  上游仓库： https://github.com/wrong-nebula/forma
+  上游版本： v0.4.2
+
+上游项目以 GNU 通用公共许可证 v3.0 或更高版本（GPL-3.0-or-later）发布，
+许可证原文见本仓库根目录的 LICENSE 文件，未做任何修改。本二次开发版本
+同样以 GPL-3.0-or-later 发布；任何人都可以按 GPL 的条款使用、修改与再
+分发本版本，但必须保留本 NOTICE、LICENSE 原文与上游署名，并公开源码。
+
+本版本相对上游的全部改动记录在 CHANGES_CN.md 中。本版本与上游作者无关，
+上游作者不对本版本作任何认可或担保；软件按 GPL 条款「按现状」提供，
+不附带任何明示或默示担保。
