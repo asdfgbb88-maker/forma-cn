@@ -1,0 +1,25 @@
+{
+  "label": "before-wasm",
+  "cmd": "npx -y forma-3d",
+  "cyl": {
+    "ms_median": 16.03,
+    "faces": 34,
+    "vol": 3.121,
+    "wt": "ok",
+    "vol_rel_err_vs_pi": 0.006554845220389276,
+    "ring_verts": 192,
+    "max_vertex_dev": 2.8842144672580616e-08,
+    "max_sagitta": 0.004815301762359003
+  },
+  "flange": {
+    "ms_median": 116.56,
+    "faces": 676,
+    "vol": 2.576,
+    "wt": "ok",
+    "hole_center": {
+      "ring_verts": 192,
+      "max_vertex_dev": 1.4421072336290308e-08,
+      "max_sagitta": 0.0024076508811795017
+    }
+  }
+}

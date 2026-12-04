@@ -1,0 +1,25 @@
+{
+  "label": "after-native",
+  "cmd": "/home/hatch/workspace/research-trio/forma-cn/target/release/forma",
+  "cyl": {
+    "ms_median": 0.82,
+    "faces": 66,
+    "vol": 3.137,
+    "wt": "ok",
+    "vol_rel_err_vs_pi": 0.001461887041448621,
+    "ring_verts": 384,
+    "max_vertex_dev": 2.8842144672580616e-08,
+    "max_sagitta": 0.0012045631386798927
+  },
+  "flange": {
+    "ms_median": 53.49,
+    "faces": 1320,
+    "vol": 2.573,
+    "wt": "ok",
+    "hole_center": {
+      "ring_verts": 384,
+      "max_vertex_dev": 1.4421072336290308e-08,
+      "max_sagitta": 0.0006022815693399464
+    }
+  }
+}
