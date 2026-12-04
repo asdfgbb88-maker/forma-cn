@@ -1,0 +1,51 @@
+{
+  "version": "forma-cn v2 (adaptive segs: sagitta target 0.0006; cyl/cone/revolve/pipe cap 64, sphere/torus cap 96)",
+  "runtime": "native release build, this machine (shared throttled CPU)",
+  "cyl_r1_h1": {
+    "segs": 64,
+    "faces": 66,
+    "vol": 3.137,
+    "vol_err_pct_vs_pi": 0.146,
+    "max_sagitta": 0.001205,
+    "note": "same as v1: formula exceeds cap for r>=0.5"
+  },
+  "sphere_r1": {
+    "segs_u_v2": 91,
+    "segs_v_v2": 45,
+    "faces_v2": 4095,
+    "faces_v1": 2048,
+    "vol_v2": 4.18,
+    "vol_v1": 4.172,
+    "vol_err_pct_v2": 0.21,
+    "vol_err_pct_v1": 0.4
+  },
+  "flange": {
+    "faces": 1026,
+    "vol": 2.573,
+    "vol_err_pct_vs_2.5717": 0.05,
+    "center_hole_r0.5": {
+      "segs": 64,
+      "max_sagitta": 0.000602
+    },
+    "bolt_hole_r0.25": {
+      "segs": 46,
+      "max_sagitta": 0.000583
+    },
+    "eval_ms_median": 34.2,
+    "wt": "ok"
+  },
+  "gear_recipe_skill_md": {
+    "status": "pass (strict, WT=ok)",
+    "note": "cap 96 failed (self-intersecting wheel), cap 80 passed gear but failed repo bolt-pattern test, cap 64 passes both"
+  },
+  "repo_bolt_pattern_test": {
+    "script": "blank cyl(18) + bore cyl(5) + 6x cyl(1.8) at ring r=12",
+    "cap80": "fail (self-intersecting)",
+    "cap64": "pass"
+  },
+  "explicit_segs32_crosscheck": {
+    "faces": 34,
+    "vol": 3.121,
+    "matches_v1": true
+  }
+}
