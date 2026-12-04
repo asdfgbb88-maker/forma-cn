@@ -268,14 +268,16 @@ fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
 /// small features get fewer segments (faster, gentler booleans), large ones
 /// get more (rounder) — clamped to `[lo, hi]` by the caller.
 ///
-/// Cap evidence (v2): boolean-heavy primitives (cyl/cone/revolve/pipe) are
-/// capped at 64 (= v1's flat default). Higher uniform counts hit boolean
-/// robustness cliffs in this kernel: the SKILL gear recipe self-intersects
-/// with 96-seg cutters, and the repo's own bolt-pattern test
-/// (`test_list_comprehensions_in_at_and_extrude2d`: blank r=18 + bore r=5 +
-/// 6x bolt r=1.8) self-intersects when several parties sit at 72/80 segs,
-/// while mixed counts pass. Sphere/torus (rarely boolean cutters) keep a
-/// 96 cap and do get rounder than v1.
+/// Cap history: v2 capped boolean-heavy primitives (cyl/cone/revolve/pipe)
+/// at 64 because higher counts hit boolean robustness cliffs — the SKILL
+/// gear recipe self-intersected with 96-seg cutters, and the repo's bolt
+/// pattern (blank r=18 + bore r=5 + 6x bolt r=1.8) broke at 72/80+ segs.
+/// v3 (forma-cn) fixed the kernel side: boolean results are now accepted
+/// only when edge-clean AND self-intersection-free, with a perturbation
+/// ladder and a uniform-subdivision tessellation retry behind them (see
+/// `assess_boolean_result` / `boolean_op_impl` in forma-core). With that,
+/// the gear recipe, the bolt pattern and the flange example all pass
+/// strict checks at a 96 cap, so every adaptive primitive now caps at 96.
 pub const ADAPTIVE_SAGITTA: f64 = 0.0006;
 
 /// Segment count for a full circle of `radius` meeting [`ADAPTIVE_SAGITTA`],
@@ -1332,7 +1334,7 @@ impl<'a> Parser<'a> {
                 if !r.is_finite() || !h.is_finite() || r <= 1e-9 || h <= 1e-9 {
                     return Err(format!("{ctx}: cyl requires positive radius and height (r={r}, h={h})"));
                 }
-                let segs = auto_segs(2, &["segs", "segments", "sides"], r, 3, 64)?;
+                let segs = auto_segs(2, &["segs", "segments", "sides"], r, 3, 96)?;
                 warn_if_clamped(self.scene, "cyl", "segs", segs, 3, 128);
                 let mut m = forma_core::primitives::make_cylinder(r, h, segs, op_id);
                 let axis = kw
@@ -1354,7 +1356,7 @@ impl<'a> Parser<'a> {
                 if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
                     return Err(format!("{ctx}: cone requires positive height and at least one positive radius (r0={r0}, r1={r1}, h={h})"));
                 }
-                let segs = auto_segs(3, &["segs", "segments"], r0.max(r1), 3, 64)?;
+                let segs = auto_segs(3, &["segs", "segments"], r0.max(r1), 3, 96)?;
                 warn_if_clamped(self.scene, "cone", "segs", segs, 3, 128);
                 let mut m = forma_core::primitives::make_cone(r0, r1, h, segs, op_id);
                 if let Some(ax) = kw.get("axis").and_then(|v| v.as_str(&ctx).ok()) {
@@ -1394,7 +1396,7 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing profile list"))?;
                 let prof = prof_val.as_vec2_list(&ctx)?;
                 let prof_r = prof.iter().map(|p| p.0.abs()).fold(0.0f64, f64::max);
-                let segs = auto_segs(1, &["segs", "segments"], prof_r, 6, 64)?;
+                let segs = auto_segs(1, &["segs", "segments"], prof_r, 6, 96)?;
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 6, 128);
                 forma_core::primitives::make_revolve(&prof, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -1456,7 +1458,7 @@ impl<'a> Parser<'a> {
                 let r_out = get_num_any(0, &["r_out", "ro", "outer", "r"], None)?;
                 let r_in = get_num_any(1, &["r_in", "ri", "inner"], None)?;
                 let h = get_num_any(2, &["h", "height", "len", "length"], None)?;
-                let segs = auto_segs(3, &["segs", "segments"], r_out, 6, 64)?;
+                let segs = auto_segs(3, &["segs", "segments"], r_out, 6, 96)?;
                 warn_if_clamped(self.scene, "pipe", "segs", segs, 6, 128);
                 let mut m = forma_core::primitives::make_pipe(r_out, r_in, h, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;

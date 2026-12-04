@@ -88,7 +88,7 @@ fn parse_prim(
             if !r.is_finite() || !h.is_finite() || r <= 1e-9 || h <= 1e-9 {
                 return Err(format!("line {line}: cyl requires positive radius and height (r={r}, h={h})"));
             }
-            let mut segs = crate::pipeline::adaptive_segs(r, 3, 64);
+            let mut segs = crate::pipeline::adaptive_segs(r, 3, 96);
             if idx < tokens.len() && !is_opt_kw(tokens[idx]) && !is_axis_tok(tokens[idx]) {
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
@@ -110,7 +110,7 @@ fn parse_prim(
             if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
                 return Err(format!("line {line}: cone requires positive height and at least one positive radius"));
             }
-            let mut segs = crate::pipeline::adaptive_segs(r0.max(r1), 3, 64);
+            let mut segs = crate::pipeline::adaptive_segs(r0.max(r1), 3, 96);
             if idx < tokens.len() && !is_opt_kw(tokens[idx]) && !is_axis_tok(tokens[idx]) {
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
