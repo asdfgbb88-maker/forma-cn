@@ -133,6 +133,92 @@ impl Framebuffer {
         }
     }
 
+    /// v2 (forma-cn): Gouraud-shaded variant of `raster_tri` — interpolates
+    /// per-vertex colors barycentrically (same half-space weights as depth),
+    /// so meshes with `smooth_angle_deg` set shade curved surfaces smoothly
+    /// instead of one flat color per facet.
+    #[allow(clippy::too_many_arguments)]
+    fn raster_tri_shaded(
+        &mut self,
+        p0: [f32; 3],
+        p1: [f32; 3],
+        p2: [f32; 3],
+        c0: [f32; 3],
+        c1: [f32; 3],
+        c2: [f32; 3],
+        vp: (i32, i32, i32, i32), // (x0, y0, x1, y1)
+    ) {
+        let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        if area.abs() < 1e-4 {
+            return;
+        }
+        let inv_area = 1.0 / area;
+
+        let min_x = p0[0].min(p1[0]).min(p2[0]).floor() as i32;
+        let max_x = p0[0].max(p1[0]).max(p2[0]).ceil() as i32;
+        let min_y = p0[1].min(p1[1]).min(p2[1]).floor() as i32;
+        let max_y = p0[1].max(p1[1]).max(p2[1]).ceil() as i32;
+
+        let x0 = min_x.max(vp.0);
+        let x1 = max_x.min(vp.2 - 1);
+        let y0 = min_y.max(vp.1);
+        let y1 = max_y.min(vp.3 - 1);
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+
+        let sign = if area > 0.0 { 1.0 } else { -1.0 };
+        let inv_area_s = inv_area * sign;
+
+        let e0_dx = (p1[1] - p2[1]) * sign;
+        let e0_dy = (p2[0] - p1[0]) * sign;
+        let e1_dx = (p2[1] - p0[1]) * sign;
+        let e1_dy = (p0[0] - p2[0]) * sign;
+        let e2_dx = (p0[1] - p1[1]) * sign;
+        let e2_dy = (p1[0] - p0[0]) * sign;
+
+        let z0_s = p0[2];
+        let dz_da = p1[2] - p0[2];
+        let dz_db = p2[2] - p0[2];
+        let dc_da = [c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]];
+        let dc_db = [c2[0] - c0[0], c2[1] - c0[1], c2[2] - c0[2]];
+
+        let px0 = x0 as f32 + 0.5;
+        let py0 = y0 as f32 + 0.5;
+        let mut w0_row = ((p1[0] - px0) * (p2[1] - py0) - (p2[0] - px0) * (p1[1] - py0)) * sign;
+        let mut w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
+        let mut w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
+
+        for y in y0..=y1 {
+            let row = y as usize * self.w;
+            let mut w0 = w0_row;
+            let mut w1 = w1_row;
+            let mut w2 = w2_row;
+            for x in x0..=x1 {
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    let b = w1 * inv_area_s;
+                    let c = w2 * inv_area_s;
+                    let z = z0_s + b * dz_da + c * dz_db;
+                    let pi = row + x as usize;
+                    if z < self.zbuf[pi] {
+                        self.zbuf[pi] = z;
+                        let ci = pi * 3;
+                        for (k, dc) in dc_da.iter().enumerate() {
+                            let v = c0[k] + b * dc + c * dc_db[k];
+                            self.rgb[ci + k] = v.clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+                w0 += e0_dx;
+                w1 += e1_dx;
+                w2 += e2_dx;
+            }
+            w0_row += e0_dy;
+            w1_row += e1_dy;
+            w2_row += e2_dy;
+        }
+    }
+
     fn draw_line_z(
         &mut self,
         p0: [f32; 3],
@@ -253,7 +339,16 @@ fn render_views_to_png(
     let mut fb = Framebuffer::new(size, size);
 
     // Pre-extract triangles with normals & base colors
-    let mut tris: Vec<([Vec3; 3], Vec3, [f32; 3])> = Vec::with_capacity(mesh.faces.len() * 2);
+    // v2 (forma-cn): when the mesh carries `smooth_angle_deg`, also keep the
+    // per-corner shading normals so curved surfaces can be Gouraud-shaded.
+    let smooth_shading = mesh.smooth_angle_deg.is_some();
+    let corner_normals = if smooth_shading {
+        mesh.compute_corner_normals()
+    } else {
+        Vec::new()
+    };
+    let mut tris: Vec<([Vec3; 3], Vec3, [f32; 3], [Vec3; 3])> =
+        Vec::with_capacity(mesh.faces.len() * 2);
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
@@ -266,8 +361,23 @@ fn render_views_to_png(
         } else {
             [0.66, 0.75, 0.86]
         };
+        let corner_n = |vi: usize| -> Vec3 {
+            if smooth_shading {
+                if let Some(ci) = f.verts.iter().position(|&v| v == vi) {
+                    if let Some(cn) = corner_normals.get(fi).and_then(|c| c.get(ci)) {
+                        return *cn;
+                    }
+                }
+            }
+            n
+        };
         for [a, b, c] in mesh.triangulate_face(fi) {
-            tris.push(([mesh.verts[a], mesh.verts[b], mesh.verts[c]], n, base_rgb));
+            tris.push((
+                [mesh.verts[a], mesh.verts[b], mesh.verts[c]],
+                n,
+                base_rgb,
+                [corner_n(a), corner_n(b), corner_n(c)],
+            ));
         }
     }
 
@@ -323,24 +433,41 @@ fn render_views_to_png(
         let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
         let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
 
-        for (tv, n, base) in &tris {
-            // Backface cull on outward-wound solids (cam.fwd points into scene, so front normals have dot < 0)
-            if n.dot(cam.fwd) > 0.05 {
-                continue;
-            }
+        // Same studio lighting model for flat and Gouraud paths.
+        let shade = |n: Vec3, base: [f32; 3]| -> [f32; 3] {
             let ndotk = n.dot(key_dir).abs();
             let ndotf = n.dot(fill_dir).max(0.0);
             let hemi = 0.5 + 0.5 * n.z;
             let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
-            let col = [
-                (base[0] * lum * 255.0).clamp(0.0, 255.0) as u8,
-                (base[1] * lum * 255.0).clamp(0.0, 255.0) as u8,
-                (base[2] * lum * 255.0).clamp(0.0, 255.0) as u8,
-            ];
+            [
+                (base[0] * lum * 255.0).clamp(0.0, 255.0),
+                (base[1] * lum * 255.0).clamp(0.0, 255.0),
+                (base[2] * lum * 255.0).clamp(0.0, 255.0),
+            ]
+        };
+        for (tv, n, base, cns) in &tris {
+            // Backface cull on outward-wound solids (cam.fwd points into scene, so front normals have dot < 0)
+            if n.dot(cam.fwd) > 0.05 {
+                continue;
+            }
             let p0 = project(tv[0]);
             let p1 = project(tv[1]);
             let p2 = project(tv[2]);
-            fb.raster_tri(p0, p1, p2, col, *vp);
+            if smooth_shading {
+                fb.raster_tri_shaded(
+                    p0,
+                    p1,
+                    p2,
+                    shade(cns[0], *base),
+                    shade(cns[1], *base),
+                    shade(cns[2], *base),
+                    *vp,
+                );
+            } else {
+                let c = shade(*n, *base);
+                let col = [c[0] as u8, c[1] as u8, c[2] as u8];
+                fb.raster_tri(p0, p1, p2, col, *vp);
+            }
         }
 
         // Crisp dark feature edges
