@@ -88,7 +88,7 @@ fn parse_prim(
             if !r.is_finite() || !h.is_finite() || r <= 1e-9 || h <= 1e-9 {
                 return Err(format!("line {line}: cyl requires positive radius and height (r={r}, h={h})"));
             }
-            let mut segs = 64usize;
+            let mut segs = crate::pipeline::adaptive_segs(r, 3, 64);
             if idx < tokens.len() && !is_opt_kw(tokens[idx]) && !is_axis_tok(tokens[idx]) {
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
@@ -110,7 +110,7 @@ fn parse_prim(
             if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
                 return Err(format!("line {line}: cone requires positive height and at least one positive radius"));
             }
-            let mut segs = 64usize;
+            let mut segs = crate::pipeline::adaptive_segs(r0.max(r1), 3, 64);
             if idx < tokens.len() && !is_opt_kw(tokens[idx]) && !is_axis_tok(tokens[idx]) {
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
@@ -130,7 +130,7 @@ fn parse_prim(
             if !r.is_finite() || r <= 1e-9 {
                 return Err(format!("line {line}: sphere requires positive radius (r={r})"));
             }
-            let mut segs = 64usize;
+            let mut segs = crate::pipeline::adaptive_segs(r, 4, 96);
             if idx < tokens.len() && !is_opt_kw(tokens[idx]) {
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
@@ -147,7 +147,8 @@ fn parse_prim(
             if !maj.is_finite() || !min.is_finite() || maj <= 1e-9 || min <= 1e-9 {
                 return Err(format!("line {line}: torus requires positive major and minor radii"));
             }
-            forma_core::primitives::make_torus(maj, min, 64, 32, op_id)
+            let tsegs = crate::pipeline::adaptive_segs(maj + min, 6, 96);
+            forma_core::primitives::make_torus(maj, min, tsegs, (tsegs / 2).max(12), op_id)
         }
         "rev" => {
             if idx + 3 > tokens.len() {
