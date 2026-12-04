@@ -1,3 +1,4 @@
+# forma-cn v2 （中文深度版，基于 wrong-nebula/forma v0.4.2 二次开发；改动清单见 CHANGES_CN.md）
 [workspace]
 resolver = "2"
 members = [

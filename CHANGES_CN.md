@@ -104,3 +104,70 @@
 
 除上述文件外，仓库其余文件（含 `LICENSE`、`README.md`、`SKILL.md`、全部文档与
 测试）与上游 v0.4.2 逐字节一致（以目录 diff 核对，差异仅上述清单）。
+
+---
+
+# v2 改动（forma-cn v2，相对 v1）
+
+## 八、自适应分段（质感包 1）
+
+`crates/forma-lang/src/pipeline.rs` 新增 `adaptive_segs(radius, lo, hi)` 与常数
+`ADAPTIVE_SAGITTA = 0.0006`：不写 `segs=` 时，按「整圆弦高误差 ≤0.0006（模型单位）」
+由半径反解段数 `n = ceil(π / acos(1 − 0.0006/r))`；显式 `segs=`（关键字或位置参数）
+行为不变。`compact.rs` 同步。内嵌 spec 文本（lib.rs）默认值标注改为 `segs=auto`。
+
+各图元上限（cap）与实测标定过程（重要，如实记录）：
+- 初版上限：圆柱/圆锥/旋转体/空心管 96、球/圆环 96。实测 SKILL 齿轮啮合配方
+  （减重孔切割柱 r=2.5）在 96 段下自交回滚（v1 的 64 段通过）→ 上限降到 80。
+- 80 时齿轮配方通过，但仓库自带测试 `test_list_comprehensions_in_at_and_extrude2d`
+  （坯 cyl(18)＋中心孔 cyl(5)＋6×螺栓孔 cyl(1.8) 环列）自交失败。二分实测：
+  三方任一单独 80 均通过、多方同时 72/80 失败、混合段数通过——属内核布尔在
+  特定段数组合下的鲁棒性悬崖，无简单规律可绕。
+- **最终上限：圆柱/圆锥/旋转体/空心管 64（=v1 默认）**，全测试套件与齿轮配方均通过；
+  球/圆环（极少作布尔切割体）保留 96，实测球 r=1 得 91 段、体积误差 0.40%→0.21%。
+- 净效果（原生实测，`bench-cn/results-v2/`）：法兰 F 1320→1026（−22%）、eval 中位
+  48.2→34.2 ms（−29%）、中心孔弦高与 v1 同为 0.000602；小孔 r=0.25 由 64 段降为
+  46 段（弦高 0.000583，满足 ≤0.0006 的统一绝对标准；v1 该孔为 0.000301，是超标准给段）。
+
+## 九、内置渲染平滑着色（质感包 2）
+
+`crates/forma-core/src/render.rs`：新增 `Framebuffer::raster_tri_shaded`（Gouraud
+重心插值着色，与深度共用同一组半空间权重）；`render_views_to_png` 在网格带
+`smooth_angle_deg` 标记时，用 `compute_corner_normals()` 的角法线逐顶点着色并插值，
+否则走原平直着色路径（行为不变）。此前平滑法线只影响 GLB 导出，内置预览始终平直着色。
+注意：布尔运算不保留 `smooth_angle_deg`，`smooth()` 必须放在所有布尔之后（已写入
+SKILL_CN 与示例注释）。实测：杯子示例加 `smooth(35)` 后四视图渐变连续
+（对比图 `tools-cn/output/mug-smooth-compare.png`；ISO 象限唯一色数 571→707）。
+
+## 十、subsurf 适用范围实测（质感包 3）
+
+- 杯子（抽壳＋并集的硬表面件）：`subsurf(1)` 后杯口起波浪、底缘变形（WT 仍 ok 但
+  视觉变差）；`subsurf(1, crease=true)` 直接自交回滚。**结论：禁用**。
+- 花瓶（revolve 单体）：`subsurf(1)` 后轮廓转折明显圆润、WT=ok，体积 0.624→0.601
+  （约 −3.7% 收缩）。**结论：单体有机形体推荐**，已新增 `examples-cn/vase.forma`
+  并写入 SKILL_CN 第 4.5 节。
+
+## 十一、出图包（新增 tools-cn/）
+
+- `tools-cn/flange-showcase.forma`、`tools-cn/mug-showcase.forma`：带 `mat()` 材质与
+  `smooth()` 的出图样例脚本。
+- `tools-cn/render-showcase.sh`：一键以 `--size 2048 --view iso` 渲染成品图；
+  产出 `tools-cn/output/flange-final.png`、`mug-final.png` 及与 v1 素模四视图的
+  并排对比 `flange-before-after.png`、`mug-before-after.png`。全程使用 Forma 自带
+  渲染器（材质/角度/分辨率参数），未引入外部渲染器。
+
+## 十二、其他 v2 变更
+
+- `wasm/forma.wasm` 按仓库脚本从 v2 最终源码重建（md5 `521cf97c39ce0a7255190fb4cec59194`，
+  895,780 字节），`node bin/forma.mjs` 跑法兰与原生逐项一致
+  （F=1026、vol=2.573）；`npm test` 5/5 通过。
+- `examples-cn/`：flange/mug 加 `smooth()` 与注释更新；新增 vase；4 例全部实跑 WT=ok。
+- `SKILL_CN.md`：默认值口径改自适应；新增第 4.5 节「v2 质感与出图推荐用法」；
+  体积 9,588 字节（上游 SKILL.md 10,762 字节）。
+- `README_CN.md`：开头重写为优势第一屏（数字全部来自 v1/v2 实测）；实测表加 v2 列；
+  新增「出图包」节。
+- 测试：`cargo test --release -p forma-core -p forma-lang` 全套 88 个测试在一轮全量
+  跑中全部通过；另一轮中时限型测试 `strict_eval_path_on_slivers_is_fast_and_ok`
+  在整机负载下超限失败 1 次（隔离复跑 3/3 通过，1.26–1.38s＜2.0s 上限）——与 v1 报告
+  记录的上游原版同机同类抖动一致，属本机限流环境问题。
+- `LICENSE`、`NOTICE` 未改动；版本号以文档与本节标题标为 v2（crate 版本号仍随上游 0.4.2）。

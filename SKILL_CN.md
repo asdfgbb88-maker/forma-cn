@@ -1,11 +1,11 @@
 ---
 name: forma-cn
-description: 用 Forma（纯 Rust 无头 3D 建模引擎）在毫秒级创建、修改、检查、渲染并导出水密 3D 多面体模型。凡涉及 3D 网格/CAD 生成、机械零件、齿轮、壳体、螺纹、放样、管道、布尔运算，导出 .glb/.step/.3mf/.stl/.obj/.blend、四视图 .png 或 .svg 蓝图时使用。本中文版基于 wrong-nebula/forma（GPL-3.0-or-later）二次开发，曲面默认分段已由 32 提升至 64。
+description: 用 Forma（纯 Rust 无头 3D 建模引擎）在毫秒级创建、修改、检查、渲染并导出水密 3D 多面体模型。凡涉及 3D 网格/CAD 生成、机械零件、齿轮、壳体、螺纹、放样、管道、布尔运算，导出 .glb/.step/.3mf/.stl/.obj/.blend、四视图 .png 或 .svg 蓝图时使用。本中文版基于 wrong-nebula/forma（GPL-3.0-or-later）二次开发，v2 起默认分段改为按半径自适应（弦高误差目标 0.0006），并新增内置渲染平滑着色。
 ---
 
 # Forma — 无头 3D 建模技能
 
-Forma 把声明式管道语言 `Forma-Pipe` 求值为严格水密的多面体实体，单次 eval 约 1–50 ms，零 GPU。本版默认分段更高（圆柱/球/旋转体等 64、弧管 32），曲面更圆；仍可 `segs=` 调节。
+Forma 把声明式管道语言 `Forma-Pipe` 求值为严格水密的多面体实体，单次 eval 约 1–50 ms，零 GPU。本版（v2）默认分段按图元半径自适应：小特征少段省面、大特征按弦高误差目标 0.0006 给段（布尔常用图元上限 64、球/圆环上限 96，上限为实测标定的布尔鲁棒性边界）；仍可 `segs=` 显式调节。
 
 ## 1. 接口（二选一）
 
@@ -37,16 +37,16 @@ forma eval --strict --scene --out scene.glb --render preview.png --draw blueprin
 - 数学：`+ - * / sqrt sin cos tan asin acos atan atan2 abs pi`。
 - 通用参数：`at=(x,y,z)` 或 `at=[(x,y,z), ...]`（批量）、`z0=Z`、`rot=(rx,ry,rz)`。
 
-### 图元（括号内为本版默认值）
+### 图元（括号内为本版默认值；segs=auto 表示按半径自适应）
 
 | 图元 | 说明 |
 |---|---|
 | `box(sx, sy, sz, at=, z0=)` | 轴对齐盒 |
-| `cyl(r, h, segs=64, axis=x\|y\|z, at=, z0=)` | 圆柱（axis 不加引号，默认 z；`segs=6` 得六棱柱） |
-| `cone(r0, r1, h, segs=64)` | 圆台/圆锥 |
-| `sphere(r, segs=64)` | UV 球（纬向 = segs/2） |
-| `torus(R, r, segs=64)` | 圆环（大半径 R、小半径 r；小环 = segs/2） |
-| `pipe(ro, ri, h, segs=64)` | 空心圆管 |
+| `cyl(r, h, segs=auto, axis=x\|y\|z, at=, z0=)` | 圆柱（axis 不加引号，默认 z；`segs=6` 得六棱柱） |
+| `cone(r0, r1, h, segs=auto)` | 圆台/圆锥 |
+| `sphere(r, segs=auto)` | UV 球（纬向 = segs/2） |
+| `torus(R, r, segs=auto)` | 圆环（大半径 R、小半径 r；小环 = segs/2） |
+| `pipe(ro, ri, h, segs=auto)` | 空心圆管 |
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | 渐开线直齿轮（0 号齿在 +X；啮合中心距 `m*(z1+z2)/2`，z2 偶数时齿轮 2 转 `180/z2` 度、奇数时 0 度） |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | 闭合 2D 多边形拉伸，可带内孔 |
 | `revolve([(r,z), ...], segs=64)` | 绕 Z 车削（自动在 r=0 闭合） |
@@ -117,8 +117,16 @@ _body = cyl(0.5, 1.0, z0=0) | shell(0.08, open_top=true)
 _handle = arc_tube(center=(0.48, 0, 0.5), rx=0.26, rz=0.28, start=-85, end=85, r=0.065)
 mug = _body | add(_handle)
   | mat("terracotta", color=(0.72, 0.36, 0.24), metallic=0.0, roughness=0.72)
+  | smooth(35)
 ```
-（本版 64 段默认下此配方有 1 个 micro-sliver 警告，仍 WT=ok。）
+（本版自适应分段下此配方有 1 个 micro-sliver 警告，仍 WT=ok。）
+
+## 4.5 v2 质感与出图推荐用法（实测结论）
+
+- **平滑着色 `smooth(角度)`**：放在管道**末尾**（布尔不保留平滑标记）。角度 30–40 时曲面（孔壁、球、旋转体）在内置预览与 GLB 导出中平滑过渡、锐边保持平直。v2 内置渲染器已支持平滑法线插值着色，不再是一面一色的棱面感。硬表面件（六角螺母、齿轮）不要加 smooth 或用小角度。
+- **细分 `subsurf(1)` 只用于单体有机形体**：旋转/放样单体（如花瓶）轮廓转折明显变圆润（见 `examples-cn/vase.forma`）；但**禁止**用于布尔拼装的硬表面件——实测杯子加 subsurf 后杯口起波浪、加 `crease=true` 直接自交回滚。subsurf 另有约 3–4% 体积收缩，精密件慎用。
+- **出成品图**：脚本里给零件 `mat()` 上材质、末尾 `smooth()`，再用 `forma eval --strict --render out.png --size 2048 --view iso 脚本.forma`（或仓库 `tools-cn/render-showcase.sh`）出单视图高清成品图，比默认四视图素模预览更适合展示/交付。
+- **分段不用管**：默认已自适应；只有要棱柱感（如六角头 `segs=6`）或刻意降面时才显式写 `segs=`。
 
 ## 5. 排错与最佳实践
 
