@@ -27,3 +27,10 @@
 见 `results/result-before-wasm.json`、`results/result-after-native.json`，
 汇总表在 `../README_CN.md` 的「我方实测」一节。弦高实测与理论
 r(1−cos(π/n)) 逐项吻合（n=32: 0.004815；n=64: 0.001205，r=1）。
+
+## v2 补充（自适应分段）
+
+v2 起默认分段改为按半径自适应（弦高目标 0.0006，上限见 CHANGES_CN.md 第八节），
+结果在 `results-v2/`（`result-v2-native.json` 与 cyl/flange 的 GLB），测量方法同上
+（`measure.py` 直接复用）。要点：法兰 F=1026、eval 中位 34.2 ms、中心孔弦高
+0.000602（与 v1 相同），小孔 r=0.25 为 46 段、弦高 0.000583。
